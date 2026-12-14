@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="ja"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>造花の畝｜Go2 • L2 統合点群</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#09161f;color:#eef7ff;font:14px/1.55 system-ui,sans-serif;height:100dvh;display:flex;flex-direction:column}
+header,footer{padding:16px clamp(14px,4vw,64px);background:#10222e}
+header,.bar,nav,label{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+header,.bar{justify-content:space-between}small,a{color:#8bdccd;letter-spacing:.08em}a{text-decoration:none}
+h1{font-size:clamp(19px,2.6vw,30px);margin:2px 0}h1 span{font-size:13px;color:#a6bfcb;font-weight:500}
+button{cursor:pointer;background:#1b3443;color:inherit;border:1px solid #355261;padding:9px 15px;border-radius:7px;font:inherit}
+button:hover,button[aria-pressed=true]{background:#a1ecda;color:#072028}
+main{flex:1;min-height:160px;position:relative;overflow:hidden}canvas{display:block;touch-action:none}
+aside,#stat{position:absolute;top:14px;left:4%;color:#b5cad4;pointer-events:none}#stat{left:auto;right:4%;font-variant-numeric:tabular-nums}
+#legend{position:absolute;bottom:16px;left:4%;pointer-events:none;font-size:12px}i{display:inline-block;width:135px;height:7px;background:linear-gradient(90deg,#537bff,#21d3cf,#a3e65d,#ffb341,#ff6954);margin:0 6px}
+input{accent-color:#83e4cb;max-width:29vw}#time{width:min(34vw,430px)}output{min-width:54px}
+p{color:#aabfc9;margin:10px 0 0;font-size:12px}
+@media(max-width:660px){header,footer{padding:10px 14px}button{padding:6px 10px}aside{display:none}nav,.bar{gap:6px}body{font-size:12px}h1 span{display:block}#legend{bottom:6px}}
+</style>
+<header><div><small><a href="../../">GO2 測定一覧</a>　 /　 2026.12.14　 •　 UNITREE L2</small>
+<h1>造花の畝 <span>シールドルーム　 /　1,545 スキャン</span></h1></div>
+<nav><button data-view="iso" aria-pressed="true">斜め</button><button data-view="top">上面</button><button data-view="side">側面</button><button data-view="end">端から</button></nav></header>
+<main><aside>ドラッグで回転　/　右ドラッグで移動　/　スクロールで拡大</aside><div id="stat">読み込み中…</div>
+<div id="legend">推定高さ　0.4 m<i></i>1.1 m</div></main>
+<footer><div class="bar"><label>累積時間<input type="range" id="time" min="0" max="136" value="136" step="0.5"><output>136 秒</output></label>
+<label>点の大きさ<input type="range" id="size" min="1" max="6" value="2" step=".25"></label>
+<label><input type="checkbox" checked id="grid">50 cm 方眼</label></div>
+<p>機体姿勢と室内の壁を基準に統合。色は高さを示し、実際の花や葉の色とは異なります。株元は観測が少なく、葉の位置には推定誤差が含まれます。</p></footer>
+<script type="importmap">{"imports":{"three":"../../../scripts/go2/web/vendor/three.module.js","orbit":"../../../scripts/go2/web/vendor/OrbitControls.js"}}</script>
+<script type="module">
+import * as THREE from 'three';
+import {OrbitControls} from 'orbit';
+const $=s=>document.querySelector(s), host=$('main'), stat=$('#stat');
+async function start(){
+ const buffer=await (await fetch('row.bin')).arrayBuffer();
+ if(buffer.byteLength!==322480*16) throw Error('点群データを確認してください');
+ const raw=new Float32Array(buffer), n=raw.length/4;
+ const xyz=new Float32Array(n*3), rgb=new Float32Array(n*3);
+ const palette=['#537bff','#21d3cf','#a3e65d','#ffb341','#ff6954'].map(c=>new THREE.Color(c));
+ const color=new THREE.Color();
+ for(let j=0;j<n;j++){
+  const k=j*4,z=raw[k+2],s=THREE.MathUtils.clamp((z-.4)/.7*4,0,3.9999),h=Math.floor(s);
+  xyz.set([raw[k]-2.4,z,-raw[k+1]],j*3);
+  color.lerpColors(palette[h],palette[h+1],s-h).toArray(rgb,j*3);
+ }
+ const scene=new THREE.Scene(),camera=new THREE.OrthographicCamera(-2,2,2,-2,.01,80);
+ const renderer=new THREE.WebGLRenderer({antialias:true});
+ const ratio=Math.min(devicePixelRatio,2);
+ renderer.setPixelRatio(ratio);renderer.setClearColor(0x09161f);host.append(renderer.domElement);
+ const geometry=new THREE.BufferGeometry();
+ geometry.setAttribute('position',new THREE.BufferAttribute(xyz,3));
+ geometry.setAttribute('color',new THREE.BufferAttribute(rgb,3));
+ const mat=new THREE.PointsMaterial({vertexColors:true,size:2,sizeAttenuation:false});
+ scene.add(new THREE.Points(geometry,mat));
+ const floor=new THREE.GridHelper(5,10,0x426473,0x203946);
+ scene.add(floor);
+ const controls=new OrbitControls(camera,renderer.domElement);
+ controls.minZoom=.2;controls.maxZoom=24;
+ const render=()=>renderer.render(scene,camera);
+ controls.addEventListener('change',render);
+ const views={iso:[3,4,6],side:[0,0,7],top:[0,7,.0001],end:[7,0,0]};
+ let view='iso';
+ function resize(){
+  const w=host.clientWidth,h=host.clientHeight,aspect=w/h;
+  const half=Math.max(view==='iso'?1.37:view==='top'?.99:.85,(view==='end'?1.12:1.98)/aspect);
+  Object.assign(camera,{left:-half*aspect,right:half*aspect,top:half,bottom:-half});
+  camera.updateProjectionMatrix();renderer.setSize(w,h);render();
+ }
+ function setView(id){
+  view=id;controls.target.set(0,.65,0);camera.position.set(...views[id]).add(controls.target);
+  camera.zoom=1;controls.update();resize();
+  document.querySelectorAll('[data-view]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.view===id));
+ }
+ document.querySelectorAll('[data-view]').forEach(b=>b.onclick=()=>setView(b.dataset.view));
+ $('#size').oninput=e=>{mat.size=+e.target.value;render()};
+ $('#grid').onchange=e=>{floor.visible=e.target.checked;render()};
+ function seek(){
+  const t=+$('#time').value;
+  let lo=0,hi=n;
+  while(lo<hi){const m=(lo+hi)>>1;if(raw[4*m+3]<=t)lo=m+1;else hi=m}
+  geometry.setDrawRange(0,lo);$('output').textContent=t+' 秒';stat.textContent=lo.toLocaleString('ja-JP')+' 点';render();
+ }
+ $('#time').oninput=seek;setView(view);seek();new ResizeObserver(resize).observe(host);
+}
+start().catch(e=>stat.textContent='表示できませんでした　'+e.message);
+</script></html>
