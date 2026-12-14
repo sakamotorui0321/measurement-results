@@ -8,7 +8,7 @@ header,footer{padding:16px clamp(14px,4vw,64px);background:#10222e}
 header,.bar,nav,label{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 header,.bar{justify-content:space-between}small,a{color:#8bdccd;letter-spacing:.08em}a{text-decoration:none}
 h1{font-size:clamp(19px,2.6vw,30px);margin:2px 0}h1 span{font-size:13px;color:#a6bfcb;font-weight:500}
-button{cursor:pointer;background:#1b3443;color:inherit;border:1px solid #355261;padding:9px 15px;border-radius:7px;font:inherit}
+button,select{cursor:pointer;background:#1b3443;color:inherit;border:1px solid #355261;padding:9px 15px;border-radius:7px;font:inherit}
 button:hover,button[aria-pressed=true]{background:#a1ecda;color:#072028}
 main{flex:1;min-height:160px;position:relative;overflow:hidden}canvas{display:block;touch-action:none}
 aside,#stat{position:absolute;top:14px;left:4%;color:#b5cad4;pointer-events:none}#stat{left:auto;right:4%;font-variant-numeric:tabular-nums}
@@ -16,13 +16,24 @@ aside,#stat{position:absolute;top:14px;left:4%;color:#b5cad4;pointer-events:none
 input{accent-color:#83e4cb;max-width:29vw}#time{width:min(34vw,430px)}output{min-width:54px}
 p{color:#aabfc9;margin:10px 0 0;font-size:12px}
 @media(max-width:660px){header,footer{padding:10px 14px}button{padding:6px 10px}aside{display:none}nav,.bar{gap:6px}body{font-size:12px}h1 span{display:block}#legend{bottom:6px}}
+#transport{display:flex;align-items:center;gap:10px;margin-bottom:10px}
+#transport label{flex:1;min-width:0}
+#time{flex:1;min-width:0;max-width:none;width:100%;margin:0}
+#play{background:#a1ecda;color:#072028;min-width:6em}
+output{font-variant-numeric:tabular-nums;min-width:8em;text-align:right}
+@media(max-width:600px){#transport{display:grid;grid-template-columns:1fr auto auto;gap:7px}#transport label{grid-row:1;grid-column:1/-1}select{padding:6px 10px}}
 </style>
 <header><div><small><a href="../../">GO2 測定一覧</a>　 /　 2026.12.14　 •　 UNITREE L2</small>
 <h1>造花の畝 <span>シールドルーム　 /　1,545 スキャン</span></h1></div>
 <nav><button data-view="iso" aria-pressed="true">斜め</button><button data-view="top">上面</button><button data-view="side">側面</button><button data-view="end">端から</button></nav></header>
 <main><aside>ドラッグで回転　/　右ドラッグで移動　/　スクロールで拡大</aside><div id="stat">読み込み中…</div>
 <div id="legend">推定高さ　0.4 m<i></i>1.1 m</div></main>
-<footer><div class="bar"><label>累積時間<input type="range" id="time" min="0" max="136" value="136" step="0.5"><output>136 秒</output></label>
+<footer><div id="transport">
+<button id="play" disabled>▶ 再生</button>
+<label>累積時間<input type="range" id="time" aria-label="蓄積時刻" min="0" max="136" value="136" step="0.01"><output for="time">136.0 / 136 秒</output></label>
+<select id="speed" aria-label="再生速度"><option value="1">1×</option><option value="2" selected>2×</option><option value="4">4×</option><option value="8">8×</option></select>
+<button id="end">全て表示</button></div>
+<div class="bar"><label><input type="checkbox" id="recent">直近3秒のみ</label>
 <label>点の大きさ<input type="range" id="size" min="1" max="6" value="2" step=".25"></label>
 <label><input type="checkbox" checked id="grid">50 cm 方眼</label></div>
 <p>機体姿勢と室内の壁を基準に統合。色は高さを示し、実際の花や葉の色とは異なります。株元は観測が少なく、葉の位置には推定誤差が含まれます。</p></footer>
@@ -74,13 +85,54 @@ async function start(){
  document.querySelectorAll('[data-view]').forEach(b=>b.onclick=()=>setView(b.dataset.view));
  $('#size').oninput=e=>{mat.size=+e.target.value;render()};
  $('#grid').onchange=e=>{floor.visible=e.target.checked;render()};
- function seek(){
-  const t=+$('#time').value;
+ const time=$('#time'), play=$('#play'), speed=$('#speed'), recent=$('#recent');
+ const duration=Number(time.max);
+ let position=duration, frame=null, previous=0;
+ function upperBound(t){
   let lo=0,hi=n;
-  while(lo<hi){const m=(lo+hi)>>1;if(raw[4*m+3]<=t)lo=m+1;else hi=m}
-  geometry.setDrawRange(0,lo);$('output').textContent=t+' 秒';stat.textContent=lo.toLocaleString('ja-JP')+' 点';render();
+  while(lo<hi){
+   const m=(lo+hi)>>1;
+   if(raw[4*m+3]<=t)lo=m+1;
+   else hi=m;
+  }
+  return lo;
  }
- $('#time').oninput=seek;setView(view);seek();new ResizeObserver(resize).observe(host);
+ function seek(t){
+  position=Math.min(duration,t);
+  time.value=position;
+  const first=recent.checked?upperBound(position-3):0;
+  const count=upperBound(position)-first;
+  geometry.setDrawRange(first,count);
+  $('output').textContent=position.toFixed(1)+' / '+duration+' 秒';
+  stat.textContent=count.toLocaleString('ja-JP')+' 点';
+  render();
+ }
+ function pause(){
+  if(frame!==null)cancelAnimationFrame(frame);
+  frame=null;
+  play.textContent='▶ 再生';
+ }
+ function tick(now){
+  const elapsed=Math.max(0,now-previous)/1000;
+  previous=now;
+  seek(position+elapsed*Number(speed.value));
+  if(position>=duration)pause();
+  else frame=requestAnimationFrame(tick);
+ }
+ play.disabled=false;
+ play.onclick=()=>{
+  if(frame!==null){pause();return}
+  if(position>=duration)seek(0);
+  previous=performance.now();
+  play.textContent='Ⅱ 停止';
+  frame=requestAnimationFrame(tick);
+ };
+ time.oninput=()=>{pause();seek(Number(time.value))};
+ recent.onchange=()=>seek(position);
+ $('#end').onclick=()=>{pause();recent.checked=false;seek(duration)};
+ document.addEventListener('visibilitychange',()=>{if(document.hidden)pause()});
+ setView(view);seek(duration);new ResizeObserver(resize).observe(host);
+
 }
 start().catch(e=>stat.textContent='表示できませんでした　'+e.message);
 </script></html>
